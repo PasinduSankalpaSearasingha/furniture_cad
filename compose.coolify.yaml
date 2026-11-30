@@ -1,6 +1,7 @@
 # Coolify deployment. Same stack as compose.yaml, adapted for a shared Coolify host:
 # - no host ports: Coolify's proxy routes the domain to api:8000 over the Docker network
 # - no YAML anchors: Coolify's compose parser is unreliable with them
+# - one image: only api builds; migrate and worker reuse it (three parallel builds filled the disk)
 # - SERVICE_PASSWORD_POSTGRES is a Coolify magic variable (auto-generated password)
 # - accounts: ALLOW_SIGNUP=1 shows a sign-up form; each user sees only their own projects
 #   (LOCAL_WORKSPACE=1 + PUBLIC_WORKSPACE=1 would instead open one shared workspace with no login)
@@ -36,7 +37,9 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: .
+    # Reuses the image built by api (built once, not three times: disk space)
+    image: fiske-furniture-cad:latest
+    pull_policy: never
     command: [alembic, upgrade, head]
     environment:
       DATABASE_URL: postgresql+psycopg://furniture:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/furniture
@@ -55,6 +58,7 @@ services:
 
   api:
     build: .
+    image: fiske-furniture-cad:latest
     # Trust Coolify's proxy so the app sees https://fraugment.com, not http://<container>
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --log-level, info, --proxy-headers, --forwarded-allow-ips, '*']
     environment:
@@ -105,7 +109,9 @@ services:
     restart: unless-stopped
 
   worker:
-    build: .
+    # Reuses the image built by api
+    image: fiske-furniture-cad:latest
+    pull_policy: never
     command: [celery, -A, app.jobs.celery_app, worker, --loglevel=INFO, --concurrency=1, -Q, 'celery,renders']
     environment:
       DATABASE_URL: postgresql+psycopg://furniture:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/furniture
